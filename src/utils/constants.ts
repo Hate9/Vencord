@@ -629,6 +629,10 @@ export const Devs = /* #__PURE__*/ Object.freeze({
         name: "prism",
         id: 390884143749136386n,
     },
+    msHaze: {
+        name: "Ms. Haze",
+        id: 73918537919377408n
+    },
 } satisfies Record<string, Dev>);
 
 // iife so #__PURE__ works correctly
