@@ -10,17 +10,14 @@ import { addMessagePreSendListener, MessageSendListener, removeMessagePreSendLis
 import ErrorBoundary from "@components/ErrorBoundary";
 import { Devs } from "@utils/constants";
 import definePlugin, { IconComponent } from "@utils/types";
-import { Channel, Message, User } from "@vencord/discord-types";
+import { Message, User } from "@vencord/discord-types";
 import { Menu, Popout, RestAPI, useRef, UserStore, useState } from "@webpack/common";
 
 const endpointUrl = "https://pc.thoughtsofmine.ca";
 
 interface UsernameProps {
     author: { nick: string; authorId: string; };
-    channel: Channel;
     message: Message;
-    withMentionPrefix?: boolean;
-    isRepliedMessage: boolean;
     userOverride?: User;
 }
 
@@ -38,22 +35,22 @@ interface SystemMember {
 interface SystemInfo {
     name: string,
     longBio: string | undefined,
-    "members": SystemMember[];
+    members: SystemMember[];
 }
 
 async function storeUserData(data: Map<string, SystemInfo | null>) {
     return await DataStore.set("PluralCordUserData", data);
 }
-async function retreiveUserData(): Promise<Map<string, SystemInfo | null> | undefined> {
+async function retrieveUserData(): Promise<Map<string, SystemInfo | null> | undefined> {
     return await DataStore.get("PluralCordUserData");
 }
 
-var userData: Map<string, SystemInfo | null> = new Map();
-var currentUserData: SystemInfo | null | undefined = null;
-var currentUserFronter: number | null = null;
+let userData: Map<string, SystemInfo | null> = new Map();
+let currentUserData: SystemInfo | null | undefined = null;
+let currentUserFronter: number | null = null;
 
 async function setupUserData() {
-    userData = await retreiveUserData() ?? new Map();
+    userData = await retrieveUserData() ?? new Map();
     const currentUserId = UserStore.getCurrentUser().id;
     await fetchSystemInfo(currentUserId);
     currentUserData = userData.get(currentUserId);
@@ -76,7 +73,6 @@ async function fetchSystemInfo(id: string): Promise<void> {
 function getSystemInfo(id: string): SystemInfo | null | undefined {
     const mapData = userData.get(id);
     if (mapData === null) {
-        fetchSystemInfo(id);
         return null;
     }
     else if (mapData === undefined) {
@@ -117,7 +113,7 @@ function base6ToBase10(input: string): number {
     let mult = 1;
     let outval = 0;
     const negative = input.substring(0, 2) === charset[0] + charset[0];
-    for (const char of input.split("").reverse().join("")) {
+    for (const char of input.substring(negative ? 2 : 1).split("").reverse().join("")) {
         const num = charset.indexOf(char);
         outval += num * mult;
         mult *= charset.length;
@@ -142,7 +138,7 @@ function getFronterFromMessage(text: string): number | null {
     if (lastIndex === -1) {
         return null;
     }
-    startIndex += prefix.length + 1;
+    startIndex += prefix.length;
 
     const substr = text.substring(startIndex, lastIndex + 1);
 
@@ -158,9 +154,9 @@ const PluralCordIcon: IconComponent = ({ height = 20, width = 20, className }) =
     );
 };
 
-function getMemberAvatarUrl(member: SystemMember): string | undefined {
+function getMemberAvatarUrl(userId: string, member: SystemMember): string | undefined {
     if (!member.profilePicture) return undefined;
-    return endpointUrl + "/" + UserStore.getCurrentUser().id + "/" + member.profilePicture;
+    return endpointUrl + "/" + userId + "/" + member.profilePicture;
 }
 
 function MemberSelector({ onClose, onSelect }: { onClose: () => void; onSelect: (id: number | null) => void; }) {
@@ -183,7 +179,7 @@ function MemberSelector({ onClose, onSelect }: { onClose: () => void; onSelect: 
             <Menu.MenuSeparator />
             {currentUserData.members.map(member => {
                 const isSelected = member.id === currentUserFronter;
-                const avatarUrl = getMemberAvatarUrl(member);
+                const avatarUrl = getMemberAvatarUrl(UserStore.getCurrentUser().id, member);
 
                 return (
                     <Menu.MenuItem
@@ -223,7 +219,7 @@ const PluralCordButton: ChatBarButtonFactory = ({ isMainChat }) => {
     const buttonRef = useRef<HTMLDivElement>(null);
 
     const member = selectedId != null ? currentUserData.members.find(m => m.id === selectedId) : null;
-    const avatarUrl = member ? getMemberAvatarUrl(member) : undefined;
+    const avatarUrl = member ? getMemberAvatarUrl(UserStore.getCurrentUser().id, member) : undefined;
 
     return (
         <div ref={buttonRef}>
@@ -318,39 +314,33 @@ export default definePlugin({
         },
     ],
     renderUsername: ErrorBoundary.wrap(({ author, message, userOverride }: UsernameProps) => {
-        try {
-            const user = userOverride ?? message.author;
+        const user = userOverride ?? message.author;
 
-            const fronter = getFronterFromMessage(message.content);
+        const fronter = getFronterFromMessage(message.content);
 
-            if (fronter !== null) {
-                const systemInfo = getSystemInfo(user.id);
-                if (systemInfo !== null && systemInfo !== undefined) {
-                    const fronterInfo = systemInfo.members.filter(member => member.id === fronter).at(0);
-                    if (fronterInfo !== undefined) {
-                        return <>{fronterInfo.name}</>;
-                    }
+        if (fronter !== null) {
+            const systemInfo = getSystemInfo(user.id);
+            if (systemInfo !== null && systemInfo !== undefined) {
+                const fronterInfo = systemInfo.members.find(member => member.id === fronter);
+                if (fronterInfo !== undefined) {
+                    return <>{fronterInfo.name}</>;
                 }
             }
-
-            return <>{author?.nick}</>;
-        } catch {
-            return <>{author?.nick}</>;
         }
+
+        return <>{author?.nick}</>;
     }, { noop: true }),
     getAvatarUrl(avatarSrc: string, message: Message): string {
         const fronter = getFronterFromMessage(message.content);
-        if (fronter !== null) {
-            const systemInfo = getSystemInfo(message.author.id);
-            if (systemInfo !== null && systemInfo !== undefined) {
-                const fronterInfo = systemInfo.members.filter(member => member.id === fronter).at(0);
-                if (fronterInfo !== undefined && fronterInfo.profilePicture !== undefined) {
-                    return endpointUrl + "/" + message.author.id + "/" + fronterInfo.profilePicture;
-                }
-            }
-        }
+        if (fronter === null) return avatarSrc;
 
-        return avatarSrc;
+        const systemInfo = getSystemInfo(message.author.id);
+        if (!systemInfo) return avatarSrc;
+
+        const fronterInfo = systemInfo.members.find(m => m.id === fronter);
+        if (!fronterInfo) return avatarSrc;
+
+        return getMemberAvatarUrl(message.author.id, fronterInfo) ?? avatarSrc;
     },
     shouldBreakGroup(prevMessage: Message, message: Message): boolean {
         const prevFronter = getFronterFromMessage(prevMessage.content);
